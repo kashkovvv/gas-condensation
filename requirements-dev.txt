@@ -1,0 +1,4 @@
+-r requirements-report.txt
+mypy
+types-reportlab
+flake8
