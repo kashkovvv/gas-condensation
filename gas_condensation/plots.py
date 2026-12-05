@@ -133,37 +133,57 @@ def create_figures(results: ExperimentResults) -> dict[str, Figure]:
 
 def show_live() -> None:
     """Обновлять конфигурации по мере вычисления одной и той же модели."""
-    fig, axes = plt.subplots(1, len(LIVE_TEMPERATURES), figsize=(10, 4), squeeze=False,
+    panel_count = len(LIVE_TEMPERATURES)
+    if not panel_count:
+        raise RuntimeError("Укажите хотя бы одну температуру для анимации в config.py")
+    columns = min(4, panel_count)
+    rows = (panel_count + columns - 1) // columns
+    size = (2.7 * columns + 0.5, 2.55 * rows + 0.6)
+    fig, axes = plt.subplots(rows, columns, figsize=size, squeeze=False,
                              layout="constrained")
     if type(fig.canvas) is FigureCanvasAgg or plt.get_backend().lower() in {
         "pdf", "svg", "ps", "pgf", "template", "cairo",
     }:
         plt.close(fig)
         raise RuntimeError("Для анимации нужен графический бэкенд, например TkAgg")
-    fig.suptitle("Конденсация газа | пробел ставит расчёт на паузу", fontsize=13)
+
+    panels = axes.flat[:panel_count]
+    for unused in axes.flat[panel_count:]:
+        unused.remove()
+    title = fig.suptitle("", fontsize=13)
     gases = [LatticeGas(LIVE_LATTICE, temperature, DEFAULT_SCAN.seed + index)
              for index, temperature in enumerate(LIVE_TEMPERATURES)]
+    paused = False
+
+    def update_title() -> None:
+        sweeps = gases[0].attempts // LIVE_LATTICE.sites
+        hint = "пробел продолжает расчёт" if paused else "пробел ставит на паузу"
+        title.set_text(f"Конденсация газа | Свипы: {sweeps} | {hint}")
+
+    def energy_label(gas: LatticeGas) -> str:
+        energy = f"{gas.energy / gas.parameters.sites:.3f}".replace(".", ",")
+        return f"$E/M^2$ = {energy}"
+
     images = []
     statuses = []
-    for ax, gas in zip(axes[0], gases, strict=True):
+    for ax, gas in zip(panels, gases, strict=True):
         images.append(ax.imshow(gas.snapshot(), cmap=CELLS, vmin=0, vmax=1,
                                 interpolation="nearest"))
-        statuses.append(ax.set_xlabel("Свипы: 0"))
+        statuses.append(ax.set_xlabel(energy_label(gas)))
         ax.set_title(temperature_text(gas.temperature))
         ax.set_xticks([])
         ax.set_yticks([])
+    update_title()
 
     def update(_: int) -> None:
         for gas, picture, status in zip(gases, images, statuses, strict=True):
             gas.advance(LIVE_SWEEPS_PER_FRAME)
             picture.set_data(gas.snapshot())
-            sweeps = gas.attempts // gas.parameters.sites
-            energy = f"{gas.energy / gas.parameters.sites:.3f}".replace(".", ",")
-            status.set_text(f"Свипы: {sweeps}   |   E/M^2 = {energy}")
+            status.set_text(energy_label(gas))
+        update_title()
 
     animation = FuncAnimation(fig, update, init_func=lambda: None,
                               interval=LIVE_INTERVAL_MS, cache_frame_data=False)
-    paused = False
 
     def toggle(event: KeyEvent) -> None:
         nonlocal paused
@@ -173,6 +193,8 @@ def show_live() -> None:
             else:
                 animation.pause()
             paused = not paused
+            update_title()
+            fig.canvas.draw_idle()
 
     fig.canvas.mpl_connect("key_press_event", toggle)
     plt.show()

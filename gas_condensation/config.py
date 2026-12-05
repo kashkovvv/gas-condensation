@@ -97,8 +97,8 @@ CHECK_TEMPERATURES = (0.30, 0.55, 1.20)
 CHECK_SAMPLING = SamplingParameters(burn_in=600, production=12000, sample_every=5)
 CHECK_RUNS = 6
 
-LIVE_LATTICE = LatticeParameters(side=32, particles=512)
-LIVE_TEMPERATURES = (0.36, 0.57, 1.00)
-LIVE_SWEEPS_PER_FRAME = 8
-LIVE_INTERVAL_MS = 60
+LIVE_LATTICE = LatticeParameters(side=64, particles=64 * 16)
+LIVE_TEMPERATURES = (0.30, 0.42, 0.50, 0.54, 0.57, 0.60, 0.70, 1.00)
+LIVE_SWEEPS_PER_FRAME = 1
+LIVE_INTERVAL_MS = 10
 FIGURE_DPI = 180
