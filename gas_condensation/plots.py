@@ -167,8 +167,11 @@ def show_live() -> None:
     images = []
     statuses = []
     for ax, gas in zip(panels, gases, strict=True):
-        images.append(ax.imshow(gas.snapshot(), cmap=CELLS, vmin=0, vmax=1,
-                                interpolation="nearest"))
+        # При уменьшении картинки цвет пикселя зависит от нескольких ячеек.
+        images.append(ax.imshow(
+            gas.snapshot(), cmap=CELLS, vmin=0, vmax=1,
+            interpolation="antialiased", interpolation_stage="rgba",
+        ))
         statuses.append(ax.set_xlabel(energy_label(gas)))
         ax.set_title(temperature_text(gas.temperature))
         ax.set_xticks([])
