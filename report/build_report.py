@@ -28,14 +28,16 @@ from reportlab.platypus import (  # noqa: E402
 )
 
 from gas_condensation.config import (  # noqa: E402
-    CHECK_LATTICE, CHECK_RUNS, CHECK_SAMPLING, FIGURE_DPI,
+    CHECK_CUBE, CHECK_LATTICE, CHECK_RUNS, CHECK_SAMPLING, FIGURE_DPI, SCAN_3D,
 )
 from gas_condensation.experiment import (  # noqa: E402
-    ExperimentResults, ValidationPoint, run_experiments, run_validation,
+    ExperimentResults, TemperaturePoint, ValidationPoint,
+    run_experiments, run_validation,
 )
 from gas_condensation.plots import create_figures  # noqa: E402
 from gas_condensation.theory import (  # noqa: E402
-    ISING_TEMPERATURE, hot_energy_per_site, stripe_energy_per_site,
+    ISING_TEMPERATURE, ISING_TEMPERATURE_3D,
+    hot_energy_per_site, stripe_energy_per_site,
 )
 
 REPORT_DIR = Path(__file__).resolve().parent
@@ -57,8 +59,12 @@ BODY = ParagraphStyle("Body", fontName=FONT, fontSize=10.4, leading=14.2, spaceA
 HEADING = ParagraphStyle("Heading", fontName=BOLD, fontSize=14, leading=18,
                          textColor=ACCENT, spaceBefore=7, spaceAfter=8,
                          keepWithNext=True)
+SUBHEADING = ParagraphStyle("Subheading", parent=HEADING, fontSize=11, leading=15,
+                            spaceBefore=6, spaceAfter=4)
 CAPTION = ParagraphStyle("Caption", fontName=FONT, fontSize=8.5, leading=11,
                          alignment=TA_CENTER, textColor=MUTED, spaceAfter=8)
+TABLE_CAPTION = ParagraphStyle("TableCaption", parent=CAPTION, keepWithNext=True,
+                               spaceBefore=4, spaceAfter=5)
 CELL = ParagraphStyle("Cell", fontName=FONT, fontSize=9, leading=12)
 CELL_HEAD = ParagraphStyle("CellHead", parent=CELL, fontName=BOLD, textColor=ACCENT)
 LEAD = ParagraphStyle("Lead", parent=BODY, keepWithNext=True)
@@ -185,300 +191,555 @@ def footer(canvas: Canvas, doc: SimpleDocTemplate) -> None:
     canvas.drawRightString(A4[0] - MARGIN, 30, str(doc.page))
 
 
+def value(number: float, digits: int = 2) -> str:
+    """Число для вставки в текст или таблицу."""
+    return f"${tex_number(number, digits)}$"
+
+
+def interval(lower: float, upper: float, digits: int = 2) -> str:
+    return rf"$[{tex_number(lower, digits)};\,{tex_number(upper, digits)}]$"
+
+
 def crossing_range(results: ExperimentResults) -> str:
-    bounds = [value for result in results.crossings
-              for value in (result.temperature, result.lower, result.upper)
-              if isfinite(value)]
-    if not bounds:
-        return "пересечение в заданном интервале отсутствует"
-    lower = floor(100 * min(bounds)) / 100
-    upper = ceil(100 * max(bounds)) / 100
-    midpoint = tex_number((lower + upper) / 2)
-    interval = rf"$[{tex_number(lower)};\,{tex_number(upper)}]$"
-    return rf"$T \approx {midpoint}$ (ориентир {interval})"
+    values = [number for crossing in results.crossings
+              for number in (crossing.temperature, crossing.lower, crossing.upper)
+              if isfinite(number)]
+    if not values:
+        return "пересечения в выбранном диапазоне не найдены"
+    lower = floor(100 * min(values)) / 100
+    upper = ceil(100 * max(values)) / 100
+    mean = sum(crossing.temperature for crossing in results.crossings)
+    central = tex_number(mean / len(results.crossings))
+    return rf"$T_\mathrm{{c}}\approx{central}$, диапазон {interval(lower, upper)}"
 
 
-def introduction(results: ExperimentResults) -> list[Flowable]:
-    sides = "$" + ",\\ ".join(map(str, results.parameters.sizes)) + "$"
+def subheading(value: str) -> Paragraph:
+    return text(value, SUBHEADING)
+
+
+def table_caption(value: str) -> Paragraph:
+    return text(value, TABLE_CAPTION)
+
+
+def introduction(flat: ExperimentResults, cube: ExperimentResults) -> list[Flowable]:
     return [
-        Spacer(1, 122),
+        Spacer(1, 108),
         Paragraph("Конденсация газа", TITLE),
         Paragraph("Проект М9А, курс &laquo;Цифровизация физических процессов&raquo;",
                   SUBTITLE),
         Spacer(1, 20),
         Paragraph(AUTHORS, SUBTITLE),
         Paragraph("2026", SUBTITLE),
-        Spacer(1, 56),
-        text(f"Смоделировали газ на квадратной сетке. С помощью случайных переносов "
-             f"частиц (метод Монте-Карло) проследили, как меняются энергия и "
-             f"расположение частиц при нагревании. Стороны решёток равны {sides}."),
-        text(f"При низких температурах возникает плотная область, окружённая "
-             f"разреженным газом. Пересечения кривых дают оценку "
-             f"{crossing_range(results)}. "
-             f"Точное значение для бесконечной решётки составляет "
-             f"${tex_number(ISING_TEMPERATURE, 6)}$."),
-        text(r"Для проверки перебрали все способы разместить частицы на решётке "
-             r"$3\times3$. Также сравнили два старта расчёта: частицы разбросаны "
-             "случайно или собраны в плотную полосу."),
-        PageBreak(),
-    ]
-
-
-def model(results: ExperimentResults) -> list[Flowable]:
-    setup = results.parameters
-    sampling = setup.sampling
-    temperatures = setup.temperatures
-    return [
-        heading("1. Модель решёточного газа"),
-        text(r"На решётке $M\times M$ каждая ячейка занята ($n_i=1$) или пуста "
-             "($n_i=0$). Соседи имеют общую сторону. Левый край соединён с правым, "
-             "а верхний с нижним. Так у каждой ячейки четыре соседа. Каждая пара "
-             "занятых соседей уменьшает энергию на единицу.", LEAD),
-        equation(r"E = -\sum_{\langle i,j\rangle} n_i\,n_j,"
-                 r"\qquad \sum_i n_i = N,\qquad V = M^2", 1),
-        text("Занята половина ячеек. В расчёте используем безразмерную температуру.",
-             LEAD),
-        equation(r"N = \dfrac{V}{2},"
-                 r"\qquad T = \dfrac{k_{\mathrm{Б}}\,T_{\mathrm{физ}}}{\varepsilon}"),
-        text(r"Здесь $T_{\mathrm{физ}}$ задана в кельвинах, $k_{\mathrm{Б}}$ есть "
-             r"постоянная Больцмана, а $\varepsilon$ обозначает энергию одной связи. "
-             "В одном запуске размер решётки, число частиц и температура постоянны."),
-        heading("2. Алгоритм Метрополиса"),
-        text("<b>Алгоритм Метрополиса</b> [4] решает, когда принять случайный "
-             "перенос. Выбираем занятую ячейку $i$ и пустую $j$. Числа $b_i$ и $b_j$ "
-             "показывают, сколько занятых соседей у этих ячеек до переноса. Если "
-             "ячейки соседние, в формуле (2) прибавляем $1$, потому что частица "
-             "уйдёт из исходной ячейки.", LEAD),
-        equation(r"\Delta E = b_i - b_j + \mathbf{1}_{i\sim j},"
-                 r"\qquad p = \min\!\left(1,\,\exp\!\left(-\dfrac{\Delta E}{T}\right)"
-                 r"\right)", 2),
-        text(r"Разность $\Delta E=E_{\mathrm{после}}-E_{\mathrm{до}}$ "
-             r"показывает, как изменится энергия. При $\Delta E\leq 0$ "
-             r"частицу переносим всегда. Если энергия растёт, переносим её "
-             r"с вероятностью $p$ из (2). Например, при $T=0{,}50$ и $\Delta E=1$ "
-             r"получаем "
-             r"$p=e^{-2}\approx 0{,}135$. "
-             "При $T=0$ отклоняются обмены с ростом энергии."),
-        text("Мы предлагаем перенос в обе стороны с одинаковой вероятностью "
-             r"$1/[N(V-N)]$. Правило (2) даёт нужное соотношение частот при $T>0$: "
-             r"чем ниже энергия $E$, тем больше вес расположения частиц $\exp(-E/T)$."),
-        text("<b>Свип</b> означает $V=M^2$ попыток переноса, в том числе тех, "
-             r"которые отклонили. На решётке $32\times32$ это 1024 попытки. "
-             "Цепью Монте-Карло называют ряд состояний решётки по ходу расчёта. "
-             "Прежде чем делать замеры, даём решётке время выйти на равновесие. "
-             "Выход на равновесие называют <b>релаксацией</b>. Чтобы перевести "
-             "свипы в секунды, нужна отдельная модель движения частиц."),
-        heading("3. Настройки расчёта"),
+        Spacer(1, 45),
+        subheading("Цель работы"),
+        text("Определить, при какой температуре частицы на решётке собираются в "
+             "плотную область. Число частиц фиксировано, занята половина ячеек. "
+             "Основной расчёт проведён на квадратной решётке, затем тот же опыт "
+             "повторён на кубической."),
+        subheading("Как получен результат"),
+        text("Сначала выписали энергию и правило переноса частицы. Проверили расчёт "
+             "на малых решётках, перебрав все расстановки. Затем сравнили "
+             "несколько размеров решётки и два начальных состояния. Температуру "
+             "оценили по тому, как меняется распределение частиц при нагревании."),
+        table_caption("Температура перехода в единицах модели"),
         table([
-            ["Параметр", "Значение"],
-            ["Размер $M$ и число частиц $N$",
-             ", ".join(f"$({side};\\,{side**2 // 2})$" for side in setup.sizes)],
-            ["Температуры",
-             f"{len(temperatures)} значений от ${tex_number(temperatures[0])}$ до "
-             f"${tex_number(temperatures[-1])}$"],
-            ["Запуски для пары $(M,T)$",
-             f"{setup.random_runs} со случайной расстановкой и "
-             f"{setup.stripe_runs} из полосы"],
-            ["Свипы до и после начала измерений",
-             f"{sampling.burn_in} до замеров, {sampling.production} на замеры"],
-            ["Запись замеров и число для генератора",
-             f"каждые {sampling.sample_every} свипов, начальное число {setup.seed}"],
-        ], [WIDTH * 0.48, WIDTH * 0.52]),
-        text("Разброс между запусками показывает точность средних значений. "
-             "Начальное число генератора позволяет повторить случайные переносы."),
+            ["Решётка", "Расчёт Монте-Карло", "Ориентир для бесконечной решётки"],
+            ["Квадратная", crossing_range(flat), value(ISING_TEMPERATURE, 6)],
+            ["Кубическая", crossing_range(cube), value(ISING_TEMPERATURE_3D, 6)],
+        ], [88, 212, WIDTH - 300]),
+        text("Средние оценки получены из пересечений кривых. Диапазоны "
+             "учитывают разброс между запусками и размерами решётки (раздел 7)."),
         PageBreak(),
     ]
 
 
-def configurations(results: ExperimentResults) -> list[Flowable]:
-    side = results.parameters.sizes[-1]
-    temperatures = results.parameters.snapshot_temperatures
-    cold, warm = temperatures[0], temperatures[-1]
-    cold_point, warm_point = results.points[side, cold], results.points[side, warm]
-    deviations = []
-    for temperature in results.parameters.convergence_temperatures:
-        pt = results.points[side, temperature]
-        random_e = [run.energy_per_site for run in pt.chains if not run.settings.stripe]
-        stripe_e = [run.energy_per_site for run in pt.chains if run.settings.stripe]
-        gap = abs(sum(random_e) / len(random_e) - sum(stripe_e) / len(stripe_e))
-        deviations.append(f"${tex_number(gap, 4)}$ при $T={tex_number(temperature)}$")
+def model() -> list[Flowable]:
     return [
-        heading("4. Как частицы распределяются по решётке"),
-        text(f"При $T={tex_number(cold)}$ частицы собираются в плотную полосу. "
-             "Поскольку края решётки соединены, полоса может проходить через край "
-             f"рисунка. При $T={tex_number(warm)}$ остаются только небольшие группы."),
-        figure("equilibrium",
-               rf"Рис. 1. Решётка ${side}\times {side}$ в конце первых запусков "
-               "со случайной расстановкой. Тёмные ячейки заняты. "
-               "Внизу средняя энергия всех запусков и её предельные значения.",
-               width=454),
-        text(f"Энергия на ячейку меняется от ${tex_number(cold_point.energy.mean, 3)}$ "
-             f"при $T={tex_number(cold)}$ до ${tex_number(warm_point.energy.mean, 3)}$ "
-             f"при $T={tex_number(warm)}$. При нагревании связей становится меньше."),
-        figure("convergence",
-               "Рис. 2. Ход расчёта из двух начальных положений. Для линий брали "
-               "среднее по запускам и коротким отрезкам. "
-               "Пунктир отмечает начало замеров.",
-               width=454),
-        text(f"В начале энергия зависит от расстановки частиц. Во время замеров "
-             f"разница средней энергии на ячейку составила {' и '.join(deviations)}. "
-             "Даже когда энергия почти перестаёт меняться, большой сгусток частиц "
-             "может ещё долго менять форму."),
+        heading("1. Постановка задачи и энергия модели"),
+        text(r"Решётка состоит из $V=M^d$ ячеек, где $M$ обозначает длину стороны, "
+             r"а $d$ равна 2 на плоскости и 3 в объёме. Для половинного заполнения "
+             r"берём чётное $M$ и $N=V/2$. Для ячейки $i$ число $n_i$ равно единице, "
+             "если она занята, "
+             "и нулю, если пуста. В одной ячейке помещается одна частица."),
+        text("Ближайшие соседи имеют общую сторону в 2D или грань в 3D. "
+             "Противоположные края соединены. Например, из правого края можно "
+             "перейти сразу в левый. У каждой ячейки четыре соседа на плоскости "
+             "и шесть в кубе."),
+        subheading("Какая конфигурация имеет меньшую энергию"),
+        text(r"Две занятые соседние ячейки образуют связь энергией $-\varepsilon$. "
+             r"Делим физическую энергию на $\varepsilon$ и считаем каждую связь "
+             "один раз. Произведение двух чисел заполнения равно единице только "
+             "у занятой пары.", LEAD),
+        equation(r"E = -\sum_{\langle i,j\rangle} n_i n_j,"
+                 r"\qquad \sum_i n_i = N", 1),
+        text(r"В расчёте $T$ показывает отношение тепловой энергии к энергии "
+             r"одной связи. $T_{\mathrm{физ}}$ измеряется в кельвинах, "
+             r"$k_{\mathrm{Б}}$ обозначает постоянную Больцмана.", LEAD),
+        equation(r"T = \dfrac{k_{\mathrm{Б}}\,T_{\mathrm{физ}}}{\varepsilon}", 2),
+        subheading("Чего ожидать при нагревании"),
+        text("При большой температуре почти все расстановки равновероятны. "
+             "Вероятность, что обе ячейки выбранной пары заняты, равна "
+             r"$N/V$, умноженному на $(N-1)/(V-1)$. Всего соседних пар $dV$: "
+             "у каждой ячейки по два соседа вдоль каждой оси, а каждую пару "
+             "делим между её двумя концами.", LEAD),
+        equation(r"\dfrac{\langle E\rangle_{\infty}}{V}"
+                 r" = -d\,\dfrac{N(N-1)}{V(V-1)}", 3),
+        text(r"При низкой температуре частицы выигрывают энергию, собираясь вместе. "
+             r"Если половина решётки заполнена сплошной полосой или слоем, граница "
+             r"между занятыми и пустыми ячейками состоит из двух сторон по $M^{d-1}$ "
+             r"рёбер, так что $P=2M^{d-1}$. Подсчёт "
+             r"сторон занятых ячеек даёт $2dN=2B+P$, где $B$ обозначает число связей. "
+             "По (1) энергия равна минус числу связей.", LEAD),
+        equation(r"\dfrac{E_{\mathrm{слой}}}{V}"
+                 r" = \dfrac{-dN+P/2}{V} = -\dfrac{d}{2}+\dfrac{1}{M}", 4),
+        text("Формулы (3) и (4) дают два ориентира для графиков. В первом случае "
+             "частицы перемешаны. Во втором они образуют плотный слой."),
         PageBreak(),
     ]
 
 
-def transition(results: ExperimentResults) -> list[Flowable]:
-    rows = [["Размеры $M$", "Температура пересечения", "Диапазон оценок"]]
-    for crossing in results.crossings:
-        sizes = " и ".join(f"${side}$" for side in crossing.sizes)
-        lower = tex_number(crossing.lower, 3)
-        upper = tex_number(crossing.upper, 3)
-        rows.append([sizes, f"${tex_number(crossing.temperature, 3)}$",
-                     rf"$[{lower};\,{upper}]$"])
-    if not results.crossings:
-        rows.append(["", "Кривые не пересеклись", ""])
-    heat_peaks = [max((pt for pt in results.curve(side) if pt.temperature > 0),
-                      key=lambda pt: pt.heat_capacity.mean)
-                  for side in results.parameters.sizes]
-    peaks = ",\\ ".join(tex_number(pt.temperature) for pt in heat_peaks)
-    sides = ",\\ ".join(str(pt.lattice.side) for pt in heat_peaks)
-    low, high = results.parameters.crossing_window
+def validation_rows(
+    validation: tuple[ValidationPoint, ...], lattice: str,
+) -> list[list[str]]:
     return [
-        heading("5. Температура перехода"),
-        text("Чтобы заметить плотную полосу, сравниваем заполнение с волной длиной "
-             "в сторону решётки. Чем больше сходство, тем больше "
-             "<b>первая Фурье-мода</b>. Формула (3) учитывает вклад вдоль обеих осей.",
-             LEAD),
-        equation(r"Q = \left|\dfrac{1}{V}\sum_{x,y} n_{xy}\,e^{2\pi i x/M}\right|^2"
-                 r" + \left|\dfrac{1}{V}\sum_{x,y} n_{xy}\,e^{2\pi i y/M}\right|^2", 3),
-        text(r"Около перехода связь между заполнением ячеек слабеет как "
-             r"$r^{-1/4}$ [2,&nbsp;3], где $r$ обозначает расстояние. Поэтому "
-             r"среднее $Q$ убывает как $M^{-1/4}$. Умножаем его на $M^{1/4}$ "
-             "и ищем температуру, при которой кривые пересекаются."),
-        figure("transition",
-               r"Рис. 3. Сверху график $M^{1/4}\langle Q\rangle$, снизу теплоёмкость "
-               "на ячейку. Отрезки показывают ошибку среднего. Пунктир отмечает "
-               "точную температуру перехода.", width=392),
-        table(rows, [110, 150, WIDTH - 260]),
-        text(rf"Между ${tex_number(low)}$ и ${tex_number(high)}$ соединяли точки "
-             "прямыми. Затем пересчитывали пересечение для случайных наборов "
-             "запусков. Один запуск мог попасть в набор несколько раз, а число "
-             "запусков каждого вида сохранялось. Это <b>бутстрэп</b>. "
-             f"В таблице средние 68% оценок. Получаем {crossing_range(results)}."),
-        text(r"<b>Теплоёмкость</b> показывает рост энергии при нагревании. "
-             r"Считаем её на ячейку по разбросу энергии $\mathrm{Var}(E)$.",
-             LEAD),
-        equation(r"c = \dfrac{\mathrm{Var}(E)}{V\,T^2}"),
-        text(rf"Пики видны при $T\in\{{{peaks}\}}$ для $M={sides}$ соответственно."),
-        PageBreak(),
+        [
+            lattice, value(check.temperature),
+            value(check.exact.energy_per_site, 5),
+            rf"${tex_number(check.energy.mean, 5)}"
+            rf"\pm {tex_number(check.energy.stderr, 5)}$",
+            value(check.exact.heat_capacity_per_site, 5),
+            rf"${tex_number(check.heat_capacity.mean, 5)}"
+            rf"\pm {tex_number(check.heat_capacity.stderr, 5)}$",
+        ]
+        for check in validation
     ]
 
 
-def checks(
-    results: ExperimentResults, validation: tuple[ValidationPoint, ...],
+def method(
+    flat_checks: tuple[ValidationPoint, ...], cube_checks: tuple[ValidationPoint, ...],
 ) -> list[Flowable]:
-    side = results.parameters.sizes[-1]
-    lattice = results.curve(side)[0].lattice
-    rows = [["$T$", "$E/V$, точно", "$E/V$, Монте-Карло",
-             "$c$, точно", "$c$, Монте-Карло"]]
-    for check in validation:
-        energy = tex_number(check.energy.mean, 5)
-        energy_error = tex_number(check.energy.stderr, 5)
-        heat = tex_number(check.heat_capacity.mean, 4)
-        heat_error = tex_number(check.heat_capacity.stderr, 4)
-        rows.append([
-            f"${tex_number(check.temperature)}$",
-            f"${tex_number(check.exact.energy_per_site, 5)}$",
-            rf"${energy}\pm {energy_error}$",
-            f"${tex_number(check.exact.heat_capacity_per_site, 4)}$",
-            rf"${heat}\pm {heat_error}$",
-        ])
-    total_cases = comb(CHECK_LATTICE.sites, CHECK_LATTICE.particles)
     return [
-        heading("6. Сравнение с теорией"),
-        text(rf"<b>Полный перебор.</b> Для решётки ${CHECK_LATTICE.side}\times "
-             f"{CHECK_LATTICE.side}$ с $N={CHECK_LATTICE.particles}$ учли все "
-             f"{total_cases} способов расставить частицы. Для каждой $T$ сделали "
-             f"{CHECK_RUNS} запусков со случайным началом и по "
-             f"{CHECK_SAMPLING.production} свипов замеров. "
-             r"После знака $\pm$ указана стандартная ошибка среднего."),
-        table(rows, [40, 78, 124, 77, WIDTH - 319]),
-        text(r"<b>Пределы температуры.</b> При $T\to\infty$ все способы расставить "
-             r"$N$ частиц одинаково вероятны. Для каждой пары соседних ячеек "
-             r"вероятность занять обе равна $N(N-1)/[V(V-1)]$. Всего таких пар $2V$. "
-             r"При $T\to0$ полоса шириной $M/2$ имеет границу длиной $P=2M$. "
-             "Каждая из $B$ связей входит в подсчёт сторон занятых ячеек дважды, "
-             "а граница входит один раз. Получаем $4N=2B+P$. "
-             "Поэтому $E=-B=-2N+P/2$.", LEAD),
-        equation(r"\dfrac{\langle E\rangle_{\infty}}{V} = "
-                 r"-\dfrac{2\,N(N-1)}{V(V-1)},"
-                 r"\qquad \dfrac{E_{\min}}{V} = -1 + \dfrac{1}{M}", 4),
-        text("Граница короче $2M$ невозможна. Если в каждой строке есть и частицы, "
-             "и пустые клетки, каждая строка даёт хотя бы два участка границы. "
-             "То же верно для столбцов. В остальных случаях есть целиком пустые "
-             "либо целиком занятые строка и столбец. Они пересекаются, поэтому "
-             "либо оба пусты, либо оба заняты. Во втором случае поменяем пустые "
-             "клетки на занятые, а занятые на пустые. Граница останется прежней. "
-             "Теперь каждая непустая строка и каждый непустой столбец "
-             "дают не меньше двух участков. Произведение числа таких строк и "
-             "столбцов не меньше $V/2$, значит, их сумма больше $M$."),
-        text(f"Для $M={side}$ предельные значения на рис. 1 равны "
-             rf"${tex_number(hot_energy_per_site(lattice), 4)}$ при $T\to\infty$ и "
-             rf"${tex_number(stripe_energy_per_site(side), 4)}$ при $T\to 0$. "
-             "При нагревании средняя энергия приближается к верхнему пределу."),
-        text("<b>Точная температура.</b> Присвоим каждой ячейке знак $s_i$: "
-             "$+1$ для занятой и $-1$ для пустой. Тогда $n_i=(1+s_i)/2$. "
-             "При половинном заполнении сумма знаков равна нулю. Подстановка "
-             "в (1) даёт модель Изинга с $J=1/4$ и добавкой к энергии $-V/2$. "
-             "Для неё температура перехода точно известна из решения Онзагера [2].",
+        heading("2. Перенос частицы и проверка программы"),
+        subheading("Как меняется энергия при переносе"),
+        text(r"Выбираем занятую ячейку $i$ и пустую $j$. Числа $b_i$ и $b_j$ "
+             "показывают, сколько у них занятых соседей до переноса. Уход частицы "
+             "из ячейки "
+             r"$i$ разрывает $b_i$ связей. На новом месте появляется $b_j$ связей, "
+             r"за вычетом одной, если $i$ и $j$ соседствуют. Частица из $i$ уже ушла.",
              LEAD),
-        equation(r"\sinh\!\left(\dfrac{2J}{T_{\mathrm{c}}}\right) = 1"
-                 r"\quad\Rightarrow\quad "
-                 r"T_{\mathrm{c}} = \dfrac{1}{2\ln(1+\sqrt{2})}"
-                 r" \approx 0{,}567296", 5),
-        text("Точное значение попадает в диапазон, найденный методом Монте-Карло."),
+        equation(r"\Delta E = b_i-b_j+\mathbf{1}_{i\sim j}", 5),
+        text(r"Например, у двух соседних ячеек может быть по два занятых соседа "
+             r"до переноса. Тогда рвутся две связи и появляется одна. Получается "
+             r"$\Delta E=2-2+1=1$. По правилу Метрополиса [2] перенос принимается "
+             "всегда, когда энергия снижается или остаётся прежней. При росте энергии "
+             "программа сравнивает вероятность приёма со случайным числом.", LEAD),
+        equation(r"p=\min\!\left(1,\,\exp\!\left(-\dfrac{\Delta E}{T}\right)\right)",
+                 6),
+        text(r"В примере при $T=0{,}50$ шанс переноса равен $e^{-2}\approx 0{,}135$. "
+             r"При $T=0$ шаги с ростом энергии отклоняются. Число частиц в любом "
+             "переносе сохраняется."),
+        text(r"Прямой и обратный переносы предлагаются с одинаковой вероятностью "
+             r"$1/[N(V-N)]$. По (6) отношение вероятностей их приёма равно "
+             r"$\exp(-\Delta E/T)$. Это отношение совпадает с отношением весов "
+             "двух состояний, поэтому в равновесии правило даёт нужные частоты."),
+        subheading("Проверка полным перебором"),
+        text(r"На малой решётке можно выписать все расстановки и их энергии $E_s$. "
+             r"Вес расстановки пропорционален $\exp(-E_s/T)$. Чтобы получить "
+             "точное среднее, складываем энергии с этими весами и делим на сумму "
+             "весов.", LEAD),
+        equation(r"\langle E\rangle"
+                 r" = \dfrac{\sum_s E_s\,e^{-E_s/T}}{\sum_s e^{-E_s/T}}", 7),
+        text(f"Перебрали {comb(CHECK_LATTICE.sites, CHECK_LATTICE.particles)} "
+             r"расстановок на решётке $3\times3$ с четырьмя частицами и "
+             f"{comb(CHECK_CUBE.sites, CHECK_CUBE.particles)} в кубе со стороной "
+             "3 с двумя частицами. В кубе у 81 соседней пары энергия $-1$, "
+             f"у остальных $0$. Для сравнения сделали {CHECK_RUNS} запусков "
+             f"при каждом $T$, по {CHECK_SAMPLING.production} свипов замеров."),
+        table_caption("Таблица 1. Полный перебор и средние Монте-Карло"),
+        table([
+            ["Решётка", "$T$", "$E/V$, точно", "$E/V$, расчёт",
+             "$c$, точно", "$c$, расчёт"],
+            *validation_rows(flat_checks, "Квадрат"),
+            *validation_rows(cube_checks, "Куб"),
+        ], [59, 39, 67, 119, 65, WIDTH - 349]),
+        text("После знака $\\pm$ указана ошибка среднего по запускам. "
+             "Различия со значениями перебора сопоставимы с этими ошибками."),
+        PageBreak(),
+    ]
+
+
+def start_difference(point: TemperaturePoint) -> float:
+    random = [run.energy_per_site for run in point.chains if not run.settings.stripe]
+    layer = [chain.energy_per_site for chain in point.chains if chain.settings.stripe]
+    return abs(sum(random) / len(random) - sum(layer) / len(layer))
+
+
+def sampling_page(flat: ExperimentResults, cube: ExperimentResults) -> list[Flowable]:
+    def sizes(results: ExperimentResults) -> str:
+        return "$" + ",\\ ".join(map(str, results.parameters.sizes)) + "$"
+
+    def temperatures(results: ExperimentResults) -> str:
+        grid = results.parameters.temperatures
+        return f"{len(grid)} от {value(grid[0])} до {value(grid[-1])}"
+
+    def runs(results: ExperimentResults) -> str:
+        random_runs = results.parameters.random_runs
+        layer_runs = results.parameters.stripe_runs
+        return f"{random_runs} случайных + {layer_runs} из слоя"
+
+    largest_flat = flat.parameters.sizes[-1]
+    largest_cube = cube.parameters.sizes[-1]
+    flat_near = flat.parameters.convergence_temperatures[-1]
+    cube_near = cube.parameters.convergence_temperatures[-1]
+    flat_gap = start_difference(flat.points[largest_flat, flat_near])
+    cube_gap = start_difference(cube.points[largest_cube, cube_near])
+    flat_step, cube_step = (flat.parameters.sampling.sample_every,
+                            cube.parameters.sampling.sample_every)
+    return [
+        heading("3. Как проводили расчёт"),
+        text("Для каждого размера решётки и каждой температуры запускали несколько "
+             "независимых расчётов. В части запусков клетки заняты случайно, "
+             "в остальных частицы собраны в плотную полосу или слой. Сравнение "
+             "этих двух стартов помогает понять, достаточно ли долго ждали "
+             "перед измерениями."),
+        text("Один <b>свип</b> означает столько попыток переноса, сколько ячеек "
+             "в решётке. В это число входят и отклонённые попытки. В первые свипы "
+             "система выходит на равновесие, то есть её средние перестают заметно "
+             "меняться со временем."),
+        table_caption("Таблица 2. Серии расчётов при половинном заполнении"),
+        table([
+            ["Параметр", "Квадратная решётка", "Кубическая решётка"],
+            ["Сторона $M$", sizes(flat), sizes(cube)],
+            ["Число и диапазон температур", temperatures(flat), temperatures(cube)],
+            ["Запуски на один размер и температуру", runs(flat), runs(cube)],
+            ["Свипы до начала замеров",
+             str(flat.parameters.sampling.burn_in),
+             str(cube.parameters.sampling.burn_in)],
+            ["Свипы для замеров",
+             str(flat.parameters.sampling.production),
+             str(cube.parameters.sampling.production)],
+            ["Запись состояния",
+             f"каждые {flat_step} свипов", f"каждые {cube_step} свипов"],
+        ], [216, 134, WIDTH - 350]),
+        figure("convergence",
+               f"Рис. 1. Энергия для двух стартов на квадратной решётке "
+               f"$M={largest_flat}$. Пунктир отмечает начало замеров.", width=432),
+        figure("convergence_3d",
+               f"Рис. 2. Такая же проверка на кубической решётке "
+               f"$M={largest_cube}$.", width=432),
+        text(f"Около перехода разница средних энергий на ячейку между двумя "
+             f"стартами составила {value(flat_gap, 4)} "
+             f"на квадратной решётке и {value(cube_gap, 4)} "
+             "на кубической. Для расчёта средних использовали участок после "
+             "пунктира, где энергия колеблется около примерно постоянного уровня. "
+             "Крупные области всё ещё могут менять форму."),
+        PageBreak(),
+    ]
+
+
+def observables() -> list[Flowable]:
+    return [
+        heading("4. Какие величины показывают переход"),
+        subheading("Энергия и теплоёмкость"),
+        text(r"По (1) считаем энергию каждой записанной расстановки. Делим на $V$, "
+             "чтобы сравнивать разные размеры решётки. Чем больше занятых соседних "
+             "пар, тем ниже энергия. На графике берём среднее по замерам."),
+        text("Теплоёмкость показывает, насколько растёт средняя энергия при "
+             r"нагревании. Из (7) её можно найти по разбросу энергий. Производная "
+             r"веса $e^{-E_s/T}$ по температуре даёт множитель $E_s/T^2$. При "
+             "дифференцировании дроби (7) появляются два слагаемых: средний квадрат "
+             "энергии и квадрат её среднего.", LEAD),
+        equation(r"c=\dfrac{1}{V}\dfrac{d\langle E\rangle}{dT}"
+                 r"=\dfrac{\langle E^2\rangle-\langle E\rangle^2}{VT^2}", 8),
+        text("Считаем (8) внутри каждого запуска после начала измерений, затем "
+             "усредняем оценки по запускам. Широкий максимум теплоёмкости "
+             "показывает область, где энергия меняется быстрее всего."),
+        subheading("Есть ли на решётке плотная область"),
+        text(r"Средняя доля занятых ячеек $N/V$ постоянна. Поэтому сравниваем "
+             "заполнение разных частей решётки. Для каждой оси используем волну "
+             "с одним полным периодом от края до края. Если частицы распределены "
+             "почти равномерно, вклады из разных мест компенсируются. Если частицы "
+             "собраны в полосу или слой, компенсация слабее."),
+        text(r"Координата $r_{i,a}$ показывает положение ячейки $i$ на оси $a$. "
+             r"Вклад волны вдоль этой оси равен $A_a$. Комплексная экспонента "
+             r"записывает синус и косинус вместе ($\mathrm{i}^2=-1$). Берём "
+             "квадрат модуля, чтобы сдвиг полосы не менял ответ, и складываем "
+             "по всем осям, чтобы учесть её поворот на прямой угол.", LEAD),
+        equation(r"A_a=\dfrac{1}{V}\sum_i n_i\,e^{2\pi\mathrm{i}r_{i,a}/M},"
+                 r"\qquad Q=\sum_{a=1}^{d}|A_a|^2", 9),
+        subheading("Как сравниваем размеры решётки"),
+        text(r"Вблизи перехода связь между заполнением двух ячеек убывает с "
+             r"расстоянием $r$ примерно как $r^{-x}$ [4, 5]. После возведения $A_a$ "
+             r"в квадрат возникают произведения заполнений двух ячеек. На "
+             r"расстоянии $r$ таких вкладов на одну ячейку порядка $r^{d-1}$. "
+             r"Исходную ячейку можно выбрать $V$ способами, поэтому из делителя "
+             r"$V^2$ в (9) остаётся $V=M^d$. Получаем оценку", LEAD),
+        equation(r"\langle Q\rangle \sim \dfrac{1}{M^d}\sum_{r=1}^{M}r^{d-1-x}"
+                 r"\sim \dfrac{M^{d-x}}{M^d}=M^{-x}"),
+        text("Умножаем среднее на обратную степень. В области перехода графики "
+             "для разных размеров тогда должны сближаться.", LEAD),
+        equation(r"S_M(T)=M^x\langle Q\rangle,\qquad"
+                 r"x=1/4\ (d=2),\quad x\approx1{,}036\ (d=3)", 10),
+        text(r"У каждой кривой есть своя ошибка измерения и поправка от конечного "
+             r"размера. Поэтому дальше ищем пересечения соседних размеров и "
+             "сравниваем оценки между собой."),
+        PageBreak(),
+    ]
+
+
+def dimension_results(results: ExperimentResults, square: bool) -> list[Flowable]:
+    size = results.parameters.sizes[-1]
+    temperatures = results.parameters.snapshot_temperatures
+    cold = results.points[size, temperatures[0]]
+    center = results.points[size, temperatures[len(temperatures) // 2]]
+    hot = results.points[size, temperatures[-1]]
+    suffix = "" if square else "_3d"
+    names = ("5. Квадратная решётка", "6. Кубическая решётка")
+    snapshot_index, transition_index = (3, 4) if square else (5, 6)
+    sample_table, peaks_table = (3, 4) if square else (5, 6)
+    shape = "плотная полоса" if square else "плотный слой"
+    cold_name = value(temperatures[0])
+    center_name = value(center.temperature)
+    hot_name = value(hot.temperature)
+    points = results.curve(size)
+    peaks = [
+        max(results.curve(side), key=lambda point: point.heat_capacity.mean)
+        for side in results.parameters.sizes
+    ]
+    heat_comment = (
+        "При увеличении решётки максимум уходит к более высоким температурам. "
+        "Это согласуется со смещением области резкого роста энергии на конечных "
+        "решётках. Для численной оценки перехода используем верхнюю панель."
+        if square else
+        "Для самого малого куба максимум из измеренных значений пришёлся на "
+        "нижний край температурной сетки. По теплоёмкости здесь можно судить "
+        "о широком диапазоне нагрева. Для оценки перехода берём пересечения "
+        "кривых на верхней панели."
+    )
+    cold_limit = stripe_energy_per_site(size, results.parameters.dimensions)
+    hot_limit = hot_energy_per_site(points[0].lattice)
+    cube_color_note = "" if square else " Чем больше занятых соседей, тем темнее кубик."
+    return [
+        heading(names[0] if square else names[1]),
+        text(f"Показана решётка со стороной $M={size}$. При $T$, равной {cold_name}, "
+             f"видна {shape}. При {center_name} плотная область даёт менее "
+             f"выраженный рисунок, а при {hot_name} частицы перемешаны "
+             "по всей решётке."),
+        figure(f"equilibrium{suffix}",
+               f"Рис. {snapshot_index}. Сверху состояния в конце первых запусков."
+               f"{cube_color_note} Снизу средняя энергия на ячейку "
+               "и два ориентира из (3) и (4).",
+               width=WIDTH),
+        table_caption(f"Таблица {sample_table}. Измерения при $M={size}$"),
+        table([
+            ["Температура $T$", "Средняя энергия $E/V$", "Средняя величина $Q$"],
+            *[
+                [
+                    value(point.temperature),
+                    value(point.energy.mean, 4),
+                    value(float(np.mean([run.mean_mode for run in point.chains])), 4),
+                ]
+                for point in (cold, center, hot)
+            ],
+        ], [120, 166, WIDTH - 286]),
+        text(f"У плотного слоя из (4) энергия на ячейку равна {value(cold_limit, 4)}, "
+             f"а у полностью перемешанной решётки из (3) она равна "
+             f"{value(hot_limit, 4)}. При нагревании энергия растёт, потому что "
+             "занятых соседних пар становится меньше. Величина $Q$ при этом "
+             "падает, что согласуется с исчезновением плотной области на снимках."),
+        PageBreak(),
+        heading("5.1. Поиск перехода на квадратной решётке" if square else
+                "6.1. Поиск перехода на кубической решётке"),
+        text(f"На рисунке {transition_index} сравниваем все размеры. "
+             "При низкой температуре на верхнем графике кривая самой большой "
+             "решётки выше остальных. При нагревании она проходит под кривыми "
+             "меньших размеров. Между этими режимами и ищем переход."),
+        figure(f"transition{suffix}",
+               f"Рис. {transition_index}. Сверху величина $S_M(T)$ из (10), снизу "
+               "теплоёмкость из (8). Отрезки показывают ошибку среднего по запускам. "
+               "Пунктир отмечает значение для бесконечной решётки.",
+               width=WIDTH),
+        table_caption(f"Таблица {peaks_table}. Максимумы теплоёмкости"),
+        table([
+            ["Сторона $M$", "Температура максимума", "Теплоёмкость $c$"],
+            *[
+                [f"${point.lattice.side}$", value(point.temperature),
+                 value(point.heat_capacity.mean, 3)]
+                for point in peaks
+            ],
+        ], [120, 166, WIDTH - 286]),
+        text(heat_comment),
+        PageBreak(),
+    ]
+
+
+def interpolation_example(results: ExperimentResults) -> list[Flowable]:
+    if not results.crossings:
+        return []
+    crossing = results.crossings[-1]
+    small, large = crossing.sizes
+    previous = results.parameters.temperatures[0]
+    for current in results.parameters.temperatures[1:]:
+        if previous <= crossing.temperature <= current:
+            first = (results.points[large, previous].scaled_mode.mean
+                     - results.points[small, previous].scaled_mode.mean)
+            second = (results.points[large, current].scaled_mode.mean
+                      - results.points[small, current].scaled_mode.mean)
+            if first > 0 >= second:
+                return [
+                    text(f"Например, для квадратных решёток $M={small}$ и $M={large}$ "
+                         f"разность $D$ равна {value(first, 5)} при {value(previous)} "
+                         f"и {value(second, 5)} при {value(current)}. Подстановка "
+                         f"в (11) даёт {value(crossing.temperature, 4)}."),
+                ]
+        previous = current
+    return []
+
+
+def crossing_rows(results: ExperimentResults, label: str) -> list[list[str]]:
+    return [
+        [
+            label, f"${crossing.sizes[0]}$ и ${crossing.sizes[1]}$",
+            value(crossing.temperature, 3),
+            interval(crossing.lower, crossing.upper, 3),
+        ]
+        for crossing in results.crossings
+    ]
+
+
+def comparison(flat: ExperimentResults, cube: ExperimentResults) -> list[Flowable]:
+    return [
+        heading("7. Температура перехода и сравнение с теорией"),
+        subheading("Число из пересечения кривых"),
+        text(r"Берём разность $D(T)=S_{M_2}(T)-S_{M_1}(T)$ для двух соседних "
+             "размеров. Ниже перехода эта разность положительная, выше она "
+             "становится отрицательной. Соединяем две соседние точки с разными "
+             r"знаками прямой. $T_a$ и $T_b$ обозначают температуры этих точек. "
+             "Берём промежуток, где разность быстрее всего падает через ноль.",
+             LEAD),
+        equation(r"T_\ast = T_a + (T_b-T_a)\,"
+                 r"\dfrac{D(T_a)}{D(T_a)-D(T_b)}", 11),
+        *interpolation_example(flat),
+        table_caption("Таблица 7. Пересечения кривых и разброс оценок"),
+        table([
+            ["Решётка", "Стороны", "Пересечение", "Средние 68% повторных оценок"],
+            *crossing_rows(flat, "Квадратная"),
+            *crossing_rows(cube, "Кубическая"),
+        ], [94, 85, 100, WIDTH - 279]),
+        text(f"Для каждой пары {flat.parameters.bootstrap_samples} раз собирали новый "
+             "набор из готовых запусков и пересчитывали пересечение. Набор мог "
+             "содержать один запуск несколько раз. Число запусков с каждым "
+             "типом старта сохранялось. Так получен диапазон в таблице. "
+             "Разница между парами показывает влияние размера решётки."),
+        subheading("Откуда берутся значения для бесконечной решётки"),
+        text(r"Положим $s_i=2n_i-1$. Знак $+1$ соответствует частице, $-1$ пустой "
+             "ячейке. При подстановке в (1) из каждой пары получается постоянное "
+             "слагаемое, слагаемые с одним знаком и произведение двух знаков.", LEAD),
+        equation(r"E=-\dfrac{dV}{4}-\dfrac{d}{2}\sum_i s_i"
+                 r"-\dfrac{1}{4}\sum_{\langle i,j\rangle}s_i s_j", 12),
+        text(r"При половинном заполнении сумма знаков равна нулю. Постоянная "
+             r"добавка не меняет разности энергий. Остаётся модель Изинга с $J=1/4$. "
+             "Для квадратной решётки решение Онзагера [3] даёт следующее условие "
+             "и температуру.", LEAD),
+        equation(r"\sinh\!\left(\dfrac{2J}{T_\mathrm{c}}\right)=1"
+                 r"\quad\Rightarrow\quad T_\mathrm{c}^{(2D)}"
+                 r"=\dfrac{1}{2\ln(1+\sqrt{2})}\approx0{,}567296", 13),
+        text(r"Для кубической решётки опубликована численная оценка "
+             r"$K_\mathrm{c}=J/T_\mathrm{c}=0{,}221654626$ [6]. "
+             "Подставляем энергию связи этой модели.", LEAD),
+        equation(r"T_\mathrm{c}^{(3D)}=\dfrac{1}{4K_\mathrm{c}}\approx1{,}127881", 14),
+        PageBreak(),
+    ]
+
+
+def conclusions(flat: ExperimentResults, cube: ExperimentResults) -> list[Flowable]:
+    flat_sizes = "$" + ",\\ ".join(map(str, flat.parameters.sizes)) + "$"
+    cube_sizes = "$" + ",\\ ".join(map(str, cube.parameters.sizes)) + "$"
+    return [
+        heading("8. Выводы"),
+        text("1. При охлаждении частицы образуют плотную полосу на плоскости "
+             "или плотный слой в кубе. При нагревании число связей уменьшается "
+             "и занятые ячейки распределяются по решётке более равномерно."),
+        text(f"2. Для квадратных решёток со сторонами {flat_sizes} "
+             f"получили {crossing_range(flat)}. Точное значение "
+             f"{value(ISING_TEMPERATURE, 6)} лежит в этом широком диапазоне. "
+             "Оценки для двух пар размеров отличаются заметно сильнее, "
+             "чем повторные оценки для одной пары."),
+        text(f"3. Для кубов со сторонами {cube_sizes} получили {crossing_range(cube)}. "
+             "Численный "
+             f"ориентир {value(ISING_TEMPERATURE_3D, 6)} близок к пересечениям. "
+             "В кубе переход происходит примерно при вдвое большей температуре, "
+             "чем на плоскости."),
+        text("4. Проверка с полным перебором показала, что расчёт воспроизводит "
+             "среднюю энергию и её разброс. Запуски из случайной расстановки и "
+             "плотного слоя дали близкую энергию после начального участка. "
+             "Положение максимума теплоёмкости меняется с размером, поэтому "
+             "температуру перехода оценивали по распределению частиц."),
+        text("5. Оценки относятся к половинному заполнению и периодическим "
+             "границам. Чтобы уточнить температуру для бесконечной решётки, "
+             "понадобятся большие размеры и более длинные запуски. Свипы считают "
+             "попытки переноса, а перевод этого счёта в физическое время требует "
+             "отдельной модели движения."),
         heading("Источники"),
         text("[1] Попов П. В. Цифровизация физических процессов. Программа курса "
              "и задания ВШПИ, 2026. С. 10-11, 14-15."),
-        text('[2] Onsager L. Crystal Statistics. I. A Two-Dimensional Model with an '
+        text('[2] Metropolis N. et al. Equation of State Calculations by Fast '
+             'Computing Machines. <link href="https://doi.org/10.1063/1.1699114" '
+             'color="#163c56">J. Chem. Phys. 21, 1087-1092 (1953).</link>'),
+        text('[3] Onsager L. Crystal Statistics. I. A Two-Dimensional Model with an '
              'Order-Disorder Transition. '
              '<link href="https://doi.org/10.1103/PhysRev.65.117" '
              'color="#163c56">Phys. Rev. 65, 117-149 (1944).</link>'),
-        text('[3] Wu T. T., McCoy B. M., Tracy C. A., Barouch E. Spin-spin correlation '
+        text('[4] Wu T. T., McCoy B. M., Tracy C. A., Barouch E. Spin-spin correlation '
              'functions for the two-dimensional Ising model. '
              '<link href="https://doi.org/10.1103/PhysRevB.13.316" '
              'color="#163c56">Phys. Rev. B 13, 316-374 (1976).</link>'),
-        text('[4] Metropolis N. et al. Equation of State Calculations by Fast '
-             'Computing Machines. <link href="https://doi.org/10.1063/1.1699114" '
-             'color="#163c56">J. Chem. Phys. 21, 1087-1092 (1953).</link>'),
+        text('[5] Hasenbusch M. Finite size scaling study of lattice models '
+             'in the three-dimensional Ising universality class. '
+             '<link href="https://doi.org/10.1103/PhysRevB.82.174433" '
+             'color="#163c56">Phys. Rev. B 82, 174433 (2010).</link>'),
+        text('[6] Ferrenberg A. M., Xu J., Landau D. P. Pushing the limits of Monte '
+             'Carlo simulations for the three-dimensional Ising model. '
+             '<link href="https://doi.org/10.1103/PhysRevE.97.043301" '
+             'color="#163c56">Phys. Rev. E 97, 043301 (2018).</link>'),
     ]
 
 
 def build_report(
-    results: ExperimentResults, validation: tuple[ValidationPoint, ...],
+    flat: ExperimentResults, cube: ExperimentResults,
+    flat_checks: tuple[ValidationPoint, ...], cube_checks: tuple[ValidationPoint, ...],
 ) -> None:
-    """Сохранить графики и собрать итоговый PDF из фактических измерений."""
+    """Собрать отчёт из расчётов на квадратной и кубической решётках."""
     for name, weight in ((FONT, "normal"), (BOLD, "bold")):
         properties = FontProperties(family="DejaVu Sans", weight=weight)
         path = font_manager.findfont(properties)
         pdfmetrics.registerFont(TTFont(name, path))
     pdfmetrics.registerFontFamily(FONT, normal=FONT, bold=BOLD)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    for name, chart in create_figures(results).items():
-        chart.savefig(FIGURES_DIR / f"{name}.png", dpi=FIGURE_DPI)
-        plt.close(chart)
+    for result, suffix in ((flat, ""), (cube, "_3d")):
+        for name, chart in create_figures(result).items():
+            chart.savefig(FIGURES_DIR / f"{name}{suffix}.png", dpi=FIGURE_DPI)
+            plt.close(chart)
     document = SimpleDocTemplate(str(PDF_PATH), pagesize=A4, topMargin=46,
                                  bottomMargin=59, leftMargin=MARGIN, rightMargin=MARGIN)
-    story = (introduction(results) + model(results) + configurations(results)
-             + transition(results) + checks(results, validation))
+    story = (
+        introduction(flat, cube) + model() + method(flat_checks, cube_checks)
+        + sampling_page(flat, cube) + observables()
+        + dimension_results(flat, square=True) + dimension_results(cube, square=False)
+        + comparison(flat, cube) + conclusions(flat, cube)
+    )
     document.build(story, onFirstPage=cover, onLaterPages=footer)
     print(f"Отчёт собран: {PDF_PATH}")
 
 
 def main() -> None:
-    print("Повторяем численные эксперименты для отчёта.", flush=True)
-    build_report(run_experiments(), run_validation())
+    print("Считаем квадратные решётки.", flush=True)
+    flat = run_experiments()
+    print("Считаем кубические решётки.", flush=True)
+    cube = run_experiments(SCAN_3D)
+    flat_checks = run_validation()
+    cube_checks = run_validation(CHECK_CUBE, SCAN_3D.snapshot_temperatures)
+    build_report(flat, cube, flat_checks, cube_checks)
 
 
 if __name__ == "__main__":

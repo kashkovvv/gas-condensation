@@ -6,7 +6,9 @@ import unittest
 
 import numpy as np
 
-from gas_condensation.config import DEFAULT_SCAN, LatticeParameters, SamplingParameters
+from gas_condensation.config import (
+    DEFAULT_SCAN, SCAN_3D, LatticeParameters, SamplingParameters,
+)
 from gas_condensation.experiment import (
     ChainSettings,
     density_mode,
@@ -31,6 +33,16 @@ class ExperimentTests(unittest.TestCase):
                                hot_energy_per_site(lattice), places=11)
         self.assertEqual(exact_moments(lattice, 1e-310).heat_capacity_per_site, 0)
 
+    def test_exact_two_particles_in_cube(self) -> None:
+        lattice = LatticeParameters(3, 2, dimensions=3)
+        temperature = 1.13
+        # Из 351 пары 81 связывает соседние ячейки.
+        probability = 81 / (81 + 270 * exp(-1 / temperature))
+        result = exact_moments(lattice, temperature)
+        self.assertAlmostEqual(result.energy_per_site, -probability / 27)
+        self.assertAlmostEqual(result.heat_capacity_per_site,
+                               probability * (1 - probability) / (27 * temperature**2))
+
     def test_chain_agrees_with_enumeration(self) -> None:
         lattice = LatticeParameters(3, 4)
         sampling = SamplingParameters(100, 3000, 3)
@@ -42,13 +54,14 @@ class ExperimentTests(unittest.TestCase):
                                delta=0.025)
 
     def test_density_mode_ignores_translation_and_orientation(self) -> None:
-        state = np.zeros((8, 8), dtype=np.uint8)
-        state[:4] = 1
-        wave = np.exp(2j * np.pi * np.arange(8) / 8)
-        expected = density_mode(state, wave)
-        self.assertGreater(expected, 0.09)
-        translated = np.roll(state.T, 3, axis=1)
-        self.assertAlmostEqual(expected, density_mode(translated, wave))
+        for dimensions in (2, 3):
+            state = np.zeros((8,) * dimensions, dtype=np.uint8)
+            state[:4] = 1
+            wave = np.exp(2j * np.pi * np.arange(8) / 8)
+            expected = density_mode(state, wave)
+            self.assertGreater(expected, 0.09)
+            translated = np.roll(state.swapaxes(0, -1), 3, axis=-1)
+            self.assertAlmostEqual(expected, density_mode(translated, wave))
 
     def test_sample_steps_after_relaxation(self) -> None:
         chain = run_chain(ChainSettings(LatticeParameters(4, 8), 0.6,
@@ -74,3 +87,14 @@ class ExperimentTests(unittest.TestCase):
         for key in serial.points:
             np.testing.assert_array_equal(serial.points[key].chains[0].energy,
                                           parallel.points[key].chains[0].energy)
+
+    def test_cube_scan_uses_half_of_the_volume(self) -> None:
+        scan = replace(SCAN_3D, sizes=(4, 6), temperatures=(1.00, 1.13, 1.25),
+                       sampling=SamplingParameters(5, 10, 2), random_runs=2,
+                       workers=1, snapshot_temperatures=(), convergence_temperatures=(),
+                       bootstrap_samples=12)
+        results = run_experiments(scan)
+        point = results.points[6, 1.13]
+        self.assertEqual(point.lattice.particles, 108)
+        self.assertEqual(point.chains[0].last_state.shape, (6, 6, 6))
+        self.assertEqual(int(point.chains[0].last_state.sum()), 108)

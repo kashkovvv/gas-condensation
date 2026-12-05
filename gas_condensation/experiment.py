@@ -18,18 +18,21 @@ from .config import (
     ScanParameters,
 )
 from .lattice import LatticeGas
-from .theory import ExactMoments, exact_moments
+from .theory import ExactMoments, density_scale_exponent, exact_moments
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 
 
 def density_mode(state: NDArray[np.uint8], wave: NDArray[np.complex128]) -> float:
-    """Сумма квадратов модулей первых Фурье-мод по двум осям, делённая на M^4."""
-    side = state.shape[0]
-    along_rows = np.dot(state.sum(axis=1), wave)
-    along_cols = np.dot(state.sum(axis=0), wave)
-    return float((abs(along_rows)**2 + abs(along_cols)**2) / side**4)
+    """Сумма квадратов первых Фурье-мод по осям, делённая на квадрат числа ячеек."""
+    axes = tuple(range(state.ndim))
+    power = 0.0
+    for axis in axes:
+        other_axes = tuple(other for other in axes if other != axis)
+        amplitude = np.dot(state.sum(axis=other_axes), wave)
+        power += float(abs(amplitude)**2)
+    return power / state.size**2
 
 
 @dataclass(frozen=True)
@@ -125,7 +128,7 @@ class TemperaturePoint:
 
     @property
     def scaled_mode(self) -> Estimate:
-        factor = self.lattice.side**0.25
+        factor = self.lattice.side**density_scale_exponent(self.lattice.dimensions)
         return estimate([chain.mean_mode * factor for chain in self.chains])
 
 
@@ -175,9 +178,10 @@ def find_crossing(
     pairs = [(first, second) for first, second in zip(small, large, strict=True)
              if low <= first.temperature <= high]
     temperatures = np.asarray([first.temperature for first, _ in pairs])
+    exponent = density_scale_exponent(parameters.dimensions)
 
     def mode_samples(points: list[TemperaturePoint]) -> FloatArray:
-        return np.asarray([[chain.mean_mode * point.lattice.side**0.25
+        return np.asarray([[chain.mean_mode * point.lattice.side**exponent
                             for chain in point.chains] for point in points])
 
     first = mode_samples([point for point, _ in pairs])
@@ -212,7 +216,8 @@ def run_experiments(parameters: ScanParameters = DEFAULT_SCAN) -> ExperimentResu
     rng = np.random.default_rng(parameters.seed)
     settings = []
     for side, temperature in product(parameters.sizes, parameters.temperatures):
-        lattice = LatticeParameters(side, side**2 // 2)
+        lattice = LatticeParameters(side, side**parameters.dimensions // 2,
+                                    parameters.dimensions)
         for index in range(parameters.random_runs + parameters.stripe_runs):
             settings.append(ChainSettings(
                 lattice, temperature, parameters.sampling, int(rng.integers(2**63)),
@@ -238,18 +243,21 @@ def run_experiments(parameters: ScanParameters = DEFAULT_SCAN) -> ExperimentResu
     return ExperimentResults(parameters, points, crossings)
 
 
-def run_validation() -> tuple[ValidationPoint, ...]:
+def run_validation(
+    lattice: LatticeParameters = CHECK_LATTICE,
+    temperatures: tuple[float, ...] = CHECK_TEMPERATURES,
+) -> tuple[ValidationPoint, ...]:
     """Сравнить среднюю энергию и теплоёмкость с полным перебором."""
     rng = np.random.default_rng(DEFAULT_SCAN.seed)
     results = []
-    for temperature in CHECK_TEMPERATURES:
+    for temperature in temperatures:
         chains = [
-            run_chain(ChainSettings(CHECK_LATTICE, temperature, CHECK_SAMPLING,
+            run_chain(ChainSettings(lattice, temperature, CHECK_SAMPLING,
                                     int(rng.integers(2**63))))
             for _ in range(CHECK_RUNS)
         ]
-        point = TemperaturePoint(CHECK_LATTICE, temperature, tuple(chains))
-        exact = exact_moments(CHECK_LATTICE, temperature)
+        point = TemperaturePoint(lattice, temperature, tuple(chains))
+        exact = exact_moments(lattice, temperature)
         results.append(ValidationPoint(temperature, exact, point.energy,
                                        point.heat_capacity))
     return tuple(results)

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import matplotlib
 
-from .config import DEFAULT_SCAN, FIGURE_DPI
+from .config import DEFAULT_SCAN, FIGURE_DPI, SCAN_3D
 from .experiment import ExperimentResults, run_experiments
-from .theory import ISING_TEMPERATURE
+from .theory import ISING_TEMPERATURE, ISING_TEMPERATURE_3D
 
 
 def save_summary(results: ExperimentResults, path: Path) -> None:
@@ -34,7 +34,10 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="показать ход модели в окне")
     mode.add_argument("--show", action="store_true", help="открыть итоговые графики")
+    parser.add_argument("--3d", dest="three_dimensional", action="store_true",
+                        help="использовать кубическую решётку")
     options = parser.parse_args()
+    parameters = SCAN_3D if options.three_dimensional else DEFAULT_SCAN
     if not (options.live or options.show):
         matplotlib.use("Agg")
 
@@ -43,19 +46,27 @@ def main() -> None:
 
     if options.live:
         try:
-            show_live()
+            show_live(dimensions=parameters.dimensions)
         except (RuntimeError, ImportError) as error:
             parser.exit(1, f"{error}\n")
         return
 
-    print("Расчёт при разных температурах. Занята половина ячеек.", flush=True)
-    results = run_experiments(DEFAULT_SCAN)
-    output = Path("results") / datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+    lattice_name = "Кубическая" if options.three_dimensional else "Плоская"
+    print(f"{lattice_name} решётка. Занята половина ячеек.", flush=True)
+    results = run_experiments(parameters)
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+    suffix = "_3d" if options.three_dimensional else ""
+    output = Path("results") / f"{timestamp}{suffix}"
     output.mkdir(parents=True)
     save_summary(results, output / "summary.csv")
-    metadata = {"parameters": asdict(results.parameters),
-                "crossings": [asdict(item) for item in results.crossings],
-                "onsager_temperature": ISING_TEMPERATURE}
+    metadata: dict[str, object] = {
+        "parameters": asdict(results.parameters),
+        "crossings": [asdict(item) for item in results.crossings],
+    }
+    if options.three_dimensional:
+        metadata["ising_temperature_estimate"] = ISING_TEMPERATURE_3D
+    else:
+        metadata["onsager_temperature"] = ISING_TEMPERATURE
     metadata_path = output / "parameters.json"
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     for name, figure in create_figures(results).items():
@@ -69,7 +80,10 @@ def main() -> None:
                   f"диапазон оценок [{crossing.lower:.3f}, {crossing.upper:.3f}]")
     else:
         print("Кривые не пересеклись в заданном интервале.")
-    print(f"Точное значение для бесконечной решётки: {ISING_TEMPERATURE:.6f}")
+    if options.three_dimensional:
+        print(f"Численный ориентир для 3D: {ISING_TEMPERATURE_3D:.6f}")
+    else:
+        print(f"Точное значение для бесконечной решётки: {ISING_TEMPERATURE:.6f}")
     print(f"Результаты сохранены в {output}")
     if options.show:
         plt.show()
