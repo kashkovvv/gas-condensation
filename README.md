@@ -27,15 +27,25 @@ python -m pip install -r requirements.txt
 добавьте к команде расчёта `--show`. Пробел ставит анимацию на паузу,
 а в 3D решётку можно поворачивать мышью.
 
-Параметры заданы в [config.py](gas_condensation/config.py). Тесты запускаются
-командой `python -m unittest discover -s tests -v`.
+Тесты запускаются командой `python -m unittest discover -s tests -v`.
 
-## Отчёт и сдача
+## Параметры
 
-- [Отчёт (PDF)](report/report.pdf)
-- [Архив для сдачи (ZIP)](submission/gas-condensation-m9a.zip) в репозитории
+Настройки находятся в [gas_condensation/config.py](gas_condensation/config.py).
 
-Пересборка отчёта заново выполняет расчёты:
+- **Расчёт.** В `DEFAULT_SCAN` (2D) и `SCAN_3D` меняйте `sizes` для размеров
+  решёток и `temperatures` для списка температур. Температуры для снимков
+  и графиков выхода на равновесие должны входить в этот список.
+- **Анимация.** В `LIVE_LATTICE` и `LIVE_LATTICE_3D` меняйте `side` (сторону
+  решётки) и `particles` (число частиц). `LIVE_TEMPERATURES` и
+  `LIVE_TEMPERATURES_3D` задают температуры панелей. Скорость обновления
+  зависит от `LIVE_SWEEPS_PER_FRAME` и `LIVE_INTERVAL_MS` (с суффиксом `_3D` для куба).
+
+## Отчёт
+
+[Отчёт (PDF)](report/report.pdf)
+
+Сборка отчёта заново выполняет расчёты.
 
 ```bash
 python -m pip install -r requirements-report.txt

@@ -8,9 +8,9 @@ from math import isfinite
 class LatticeParameters:
     """Квадратная или кубическая решётка с периодическими границами."""
 
-    side: int
-    particles: int
-    dimensions: int = 2
+    side: int  # Число ячеек вдоль одной стороны.
+    particles: int  # Число занятых ячеек, от 1 до side**dimensions - 1.
+    dimensions: int = 2  # 2 для квадрата, 3 для куба.
 
     def __post_init__(self) -> None:
         if type(self.dimensions) is not int or self.dimensions not in (2, 3):
@@ -33,9 +33,10 @@ class LatticeParameters:
 class SamplingParameters:
     """Длина независимого прогона в свипах и шаг записи."""
 
-    burn_in: int
-    production: int
-    sample_every: int
+    # Один свип: по одной попытке переноса на ячейку в среднем.
+    burn_in: int  # Свипы перед основными замерами, чтобы система успела установиться.
+    production: int  # Сколько свипов длится основной участок с замерами.
+    sample_every: int  # Сколько свипов проходит между соседними замерами.
 
     def __post_init__(self) -> None:
         if (min(self.burn_in, self.production, self.sample_every) < 1
@@ -45,20 +46,22 @@ class SamplingParameters:
 
 @dataclass(frozen=True)
 class ScanParameters:
-    """Серия канонических экспериментов при половинном заполнении."""
+    """Серия расчётов при половинном заполнении решётки."""
 
-    sizes: tuple[int, ...]
-    temperatures: tuple[float, ...]
-    sampling: SamplingParameters
-    random_runs: int
-    stripe_runs: int
-    workers: int
-    seed: int
-    crossing_window: tuple[float, float]
-    bootstrap_samples: int
-    snapshot_temperatures: tuple[float, ...]
+    sizes: tuple[int, ...]  # Возрастающие чётные длины стороны, не меньше 4.
+    temperatures: tuple[float, ...]  # Возрастающие температуры в единицах модели.
+    sampling: SamplingParameters  # Длительность и шаг замеров в каждом запуске.
+    # Число запусков для каждой пары размера и температуры.
+    random_runs: int  # Из случайной расстановки.
+    stripe_runs: int  # Из плотной полосы или слоя.
+    workers: int  # Число параллельных процессов. При 1 запуски идут по очереди.
+    seed: int  # Начальное число генератора для воспроизводимости результатов.
+    crossing_window: tuple[float, float]  # Границы поиска пересечения кривых.
+    bootstrap_samples: int  # Число повторных выборок для оценки разброса пересечений.
+    snapshot_temperatures: tuple[float, ...]  # Температуры снимков решётки.
+    # При этих температурах строятся графики выхода на равновесие.
     convergence_temperatures: tuple[float, ...]
-    dimensions: int = 2
+    dimensions: int = 2  # 2 для квадрата, 3 для куба.
 
     def __post_init__(self) -> None:
         if type(self.dimensions) is not int or self.dimensions not in (2, 3):
@@ -87,6 +90,7 @@ def check_temperature(temperature: float) -> None:
         raise ValueError("Температура должна быть конечной и неотрицательной")
 
 
+# Основная серия на квадратных решётках.
 DEFAULT_SCAN = ScanParameters(
     sizes=(12, 20, 32),
     temperatures=(0.36, 0.42, 0.48, 0.50, 0.52, 0.54, 0.55, 0.56, 0.57,
@@ -102,6 +106,7 @@ DEFAULT_SCAN = ScanParameters(
     convergence_temperatures=(0.36, 0.57),
 )
 
+# Основная серия на кубических решётках.
 SCAN_3D = ScanParameters(
     dimensions=3,
     sizes=(8, 10, 14),
@@ -118,18 +123,25 @@ SCAN_3D = ScanParameters(
     convergence_temperatures=(0.72, 1.13),
 )
 
+# Малые решётки для проверки Монте-Карло полным перебором.
 CHECK_LATTICE = LatticeParameters(side=3, particles=4)
 CHECK_CUBE = LatticeParameters(side=3, particles=2, dimensions=3)
+# Температуры проверки 2D. В отчёте для 3D берутся температуры снимков SCAN_3D.
 CHECK_TEMPERATURES = (0.30, 0.55, 1.20)
 CHECK_SAMPLING = SamplingParameters(burn_in=600, production=12000, sample_every=5)
-CHECK_RUNS = 6
+CHECK_RUNS = 6  # Число случайных запусков на одну температуру.
 
-LIVE_LATTICE = LatticeParameters(side=64, particles=64 * 16)
+# Анимация квадратной решётки.
+LIVE_LATTICE = LatticeParameters(side=64, particles=64 * 16)  # Размер и число частиц.
+# Каждая температура отображается на отдельной панели.
 LIVE_TEMPERATURES = (0.30, 0.42, 0.50, 0.54, 0.57, 0.60, 0.70, 1.00)
-LIVE_SWEEPS_PER_FRAME = 1
-LIVE_INTERVAL_MS = 10
+LIVE_SWEEPS_PER_FRAME = 1  # Сколько свипов выполнить перед каждым кадром.
+LIVE_INTERVAL_MS = 10  # Интервал таймера между кадрами в миллисекундах.
+
+# Те же настройки для анимации кубической решётки.
 LIVE_LATTICE_3D = LatticeParameters(side=14, particles=14**3 // 2, dimensions=3)
 LIVE_TEMPERATURES_3D = (0.72, 1.13, 1.50)
 LIVE_SWEEPS_PER_FRAME_3D = 4
 LIVE_INTERVAL_MS_3D = 100
-FIGURE_DPI = 180
+
+FIGURE_DPI = 180  # Разрешение сохранённых PNG в точках на дюйм.
