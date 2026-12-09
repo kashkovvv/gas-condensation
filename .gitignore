@@ -3,3 +3,10 @@ __pycache__/
 *.py[cod]
 results/
 .mypy_cache/
+/report/.report-build.*/
+/report/report.aux
+/report/report.log
+/report/report.out
+/report/report.fls
+/report/report.fdb_latexmk
+/report/report.synctex.gz

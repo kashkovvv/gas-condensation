@@ -45,9 +45,17 @@ python -m pip install -r requirements.txt
 
 [Отчёт (PDF)](report/report.pdf)
 
-Сборка отчёта заново выполняет расчёты.
+XeLaTeX собирает отчёт из `report/report.tex` и готовых рисунков в
+`report/figures/`.
+
+Установка зависимостей в Ubuntu и Debian.
 
 ```bash
-python -m pip install -r requirements-report.txt
-python -m report.build_report
+sudo apt install texlive-xetex texlive-latex-extra texlive-lang-cyrillic fonts-noto-core fonts-lmodern
+```
+
+Сборка из корня проекта.
+
+```bash
+sh report/build.sh
 ```
