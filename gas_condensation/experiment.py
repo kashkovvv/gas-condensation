@@ -18,7 +18,7 @@ from .config import (
     ScanParameters,
 )
 from .lattice import LatticeGas
-from .theory import ExactMoments, density_scale_exponent, exact_moments
+from .theory import density_scale_exponent, exact_energy_per_site
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -60,15 +60,6 @@ class ChainResult:
     def energy_per_site(self) -> float:
         mean = float(self.energy[self.production_mask].mean())
         return mean / self.settings.lattice.sites
-
-    @property
-    def heat_capacity(self) -> float:
-        temperature = self.settings.temperature
-        if temperature == 0:
-            return float("nan")
-        energy = self.energy[self.production_mask]
-        centered = (energy - energy.mean()) / temperature
-        return float(np.mean(centered**2)) / self.settings.lattice.sites
 
     @property
     def mean_mode(self) -> float:
@@ -123,10 +114,6 @@ class TemperaturePoint:
         return estimate([chain.energy_per_site for chain in self.chains])
 
     @property
-    def heat_capacity(self) -> Estimate:
-        return estimate([chain.heat_capacity for chain in self.chains])
-
-    @property
     def scaled_mode(self) -> Estimate:
         factor = self.lattice.side**density_scale_exponent(self.lattice.dimensions)
         return estimate([chain.mean_mode * factor for chain in self.chains])
@@ -155,9 +142,8 @@ class ExperimentResults:
 @dataclass(frozen=True)
 class ValidationPoint:
     temperature: float
-    exact: ExactMoments
+    exact_energy_per_site: float
     energy: Estimate
-    heat_capacity: Estimate
 
 
 def downward_crossing(temperatures: FloatArray, difference: FloatArray) -> float | None:
@@ -247,7 +233,7 @@ def run_validation(
     lattice: LatticeParameters = CHECK_LATTICE,
     temperatures: tuple[float, ...] = CHECK_TEMPERATURES,
 ) -> tuple[ValidationPoint, ...]:
-    """Сравнить среднюю энергию и теплоёмкость с полным перебором."""
+    """Сравнить среднюю энергию на ячейку с полным перебором."""
     rng = np.random.default_rng(DEFAULT_SCAN.seed)
     results = []
     for temperature in temperatures:
@@ -257,7 +243,6 @@ def run_validation(
             for _ in range(CHECK_RUNS)
         ]
         point = TemperaturePoint(lattice, temperature, tuple(chains))
-        exact = exact_moments(lattice, temperature)
-        results.append(ValidationPoint(temperature, exact, point.energy,
-                                       point.heat_capacity))
+        exact = exact_energy_per_site(lattice, temperature)
+        results.append(ValidationPoint(temperature, exact, point.energy))
     return tuple(results)

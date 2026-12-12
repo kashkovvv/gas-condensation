@@ -29,6 +29,12 @@ python -m pip install -r requirements.txt
 
 Тесты запускаются командой `python -m unittest discover -s tests -v`.
 
+Допзадание «Критическая точка» запускается с флагом `--chemical-potential`.
+Добавьте `--3d` для куба, `--live` для анимации или `--show` для просмотра
+итогового графика. Например, `python -m gas_condensation --3d --chemical-potential --live`
+показывает кубы при разных `T` и `mu`, число частиц `N` и плотность. Обычный
+расчёт сохраняет диаграмму и таблицы в `results/*_chemical/`.
+
 ## Параметры
 
 Настройки находятся в [gas_condensation/config.py](gas_condensation/config.py).
@@ -40,6 +46,9 @@ python -m pip install -r requirements.txt
   решётки) и `particles` (число частиц). `LIVE_TEMPERATURES` и
   `LIVE_TEMPERATURES_3D` задают температуры панелей. Скорость обновления
   зависит от `LIVE_SWEEPS_PER_FRAME` и `LIVE_INTERVAL_MS` (с суффиксом `_3D` для куба).
+- **Допзадание.** `CHEMICAL_SCAN` и `CHEMICAL_SCAN_3D` задают карту плотности
+  и расчёты вблизи критической точки. `CHEMICAL_LIVE_*` задают панели и скорость
+  анимации, суффикс `_3D` выбирает настройки куба.
 
 ## Отчёт
 

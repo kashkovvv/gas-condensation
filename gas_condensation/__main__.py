@@ -18,15 +18,13 @@ def save_summary(results: ExperimentResults, path: Path) -> None:
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(("side", "particles", "temperature", "energy_per_site",
-                         "energy_stderr", "heat_capacity_per_site", "heat_stderr",
-                         "scaled_density_mode", "mode_stderr"))
+                         "energy_stderr", "scaled_density_mode", "mode_stderr"))
         for point in results.points.values():
+            energy = point.energy
+            mode = point.scaled_mode
             writer.writerow((point.lattice.side, point.lattice.particles,
-                             point.temperature,
-                             point.energy.mean, point.energy.stderr,
-                             point.heat_capacity.mean, point.heat_capacity.stderr,
-                             point.scaled_mode.mean,
-                             point.scaled_mode.stderr))
+                             point.temperature, energy.mean, energy.stderr,
+                             mode.mean, mode.stderr))
 
 
 def main() -> None:
@@ -34,12 +32,29 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--live", action="store_true", help="показать ход модели в окне")
     mode.add_argument("--show", action="store_true", help="открыть итоговые графики")
+    parser.add_argument("--chemical-potential", action="store_true",
+                        help="использовать переменное число частиц")
     parser.add_argument("--3d", dest="three_dimensional", action="store_true",
                         help="использовать кубическую решётку")
     options = parser.parse_args()
     parameters = SCAN_3D if options.three_dimensional else DEFAULT_SCAN
     if not (options.live or options.show):
         matplotlib.use("Agg")
+
+    if options.chemical_potential:
+        from .chemical import run_chemical_experiment, show_chemical_live
+
+        if options.live:
+            try:
+                show_chemical_live(dimensions=parameters.dimensions)
+            except (RuntimeError, ValueError, ImportError) as error:
+                parser.exit(1, f"{error}\n")
+        else:
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+            suffix = "_3d_chemical" if options.three_dimensional else "_chemical"
+            run_chemical_experiment(Path("results") / f"{timestamp}{suffix}",
+                                    dimensions=parameters.dimensions, show=options.show)
+        return
 
     from matplotlib import pyplot as plt
     from .plots import create_figures, show_live

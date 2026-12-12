@@ -1,6 +1,5 @@
 """Аналитические ориентиры и точное решение малой решётки."""
 
-from dataclasses import dataclass
 from itertools import combinations
 from math import comb, log, sqrt
 
@@ -34,14 +33,8 @@ def stripe_energy_per_site(side: int, dimensions: int = 2) -> float:
     return -dimensions / 2.0 + 1.0 / side
 
 
-@dataclass(frozen=True)
-class ExactMoments:
-    energy_per_site: float
-    heat_capacity_per_site: float
-
-
-def exact_moments(parameters: LatticeParameters, temperature: float) -> ExactMoments:
-    """Вычислить канонические моменты полным перебором небольшой системы."""
+def exact_energy_per_site(parameters: LatticeParameters, temperature: float) -> float:
+    """Найти равновесную энергию на ячейку полным перебором конфигураций."""
     check_temperature(temperature)
     sites, particles = parameters.sites, parameters.particles
     states = comb(sites, particles)
@@ -55,13 +48,11 @@ def exact_moments(parameters: LatticeParameters, temperature: float) -> ExactMom
     )
     minimum = float(energy.min())
     if temperature == 0:
-        return ExactMoments(minimum / sites, 0.0)
+        return minimum / sites
     # Вычитаем минимум до экспоненты для устойчивости при малой температуре.
     offset = energy - minimum
     with np.errstate(over="ignore", under="ignore"):
         weight = np.exp(-offset / temperature)
     weight /= weight.sum()
     mean_offset = float(np.dot(weight, offset))
-    scaled_delta = (offset[weight > 0] - mean_offset) / temperature
-    capacity = float(np.dot(weight[weight > 0], scaled_delta**2)) / sites
-    return ExactMoments((minimum + mean_offset) / sites, capacity)
+    return (minimum + mean_offset) / sites

@@ -16,7 +16,7 @@ from gas_condensation.experiment import (
     run_chain,
     run_experiments,
 )
-from gas_condensation.theory import exact_moments, hot_energy_per_site
+from gas_condensation.theory import exact_energy_per_site, hot_energy_per_site
 
 
 class ExperimentTests(unittest.TestCase):
@@ -25,33 +25,27 @@ class ExperimentTests(unittest.TestCase):
         temperature = 0.6
         # Из 36 равновероятных пар 18 являются ближайшими соседями.
         probability = 1 / (1 + exp(-1 / temperature))
-        result = exact_moments(lattice, temperature)
-        self.assertAlmostEqual(result.energy_per_site, -probability / 9)
-        self.assertAlmostEqual(result.heat_capacity_per_site,
-                               probability * (1 - probability) / (9 * temperature**2))
-        self.assertAlmostEqual(exact_moments(lattice, 1e12).energy_per_site,
+        self.assertAlmostEqual(exact_energy_per_site(lattice, temperature),
+                               -probability / 9)
+        self.assertAlmostEqual(exact_energy_per_site(lattice, 1e12),
                                hot_energy_per_site(lattice), places=11)
-        self.assertEqual(exact_moments(lattice, 1e-310).heat_capacity_per_site, 0)
+        for cold in (0.0, 1e-310):
+            self.assertEqual(exact_energy_per_site(lattice, cold), -1 / 9)
 
     def test_exact_two_particles_in_cube(self) -> None:
         lattice = LatticeParameters(3, 2, dimensions=3)
         temperature = 1.13
         # Из 351 пары 81 связывает соседние ячейки.
         probability = 81 / (81 + 270 * exp(-1 / temperature))
-        result = exact_moments(lattice, temperature)
-        self.assertAlmostEqual(result.energy_per_site, -probability / 27)
-        self.assertAlmostEqual(result.heat_capacity_per_site,
-                               probability * (1 - probability) / (27 * temperature**2))
+        self.assertAlmostEqual(exact_energy_per_site(lattice, temperature),
+                               -probability / 27)
 
     def test_chain_agrees_with_enumeration(self) -> None:
         lattice = LatticeParameters(3, 4)
         sampling = SamplingParameters(100, 3000, 3)
         chain = run_chain(ChainSettings(lattice, 0.55, sampling, 9))
-        expected = exact_moments(lattice, 0.55)
-        self.assertAlmostEqual(chain.energy_per_site, expected.energy_per_site,
-                               delta=0.012)
-        self.assertAlmostEqual(chain.heat_capacity, expected.heat_capacity_per_site,
-                               delta=0.025)
+        expected = exact_energy_per_site(lattice, 0.55)
+        self.assertAlmostEqual(chain.energy_per_site, expected, delta=0.012)
 
     def test_density_mode_ignores_translation_and_orientation(self) -> None:
         for dimensions in (2, 3):

@@ -1,5 +1,7 @@
 """Графики равновесия и анимация обменов на решётке."""
 
+from collections.abc import Callable
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.animation import FuncAnimation
@@ -105,9 +107,8 @@ def draw_cube(ax: Axes3D, state: NDArray[np.uint8]) -> Poly3DCollection:
 
 
 def transition_figure(results: ExperimentResults) -> Figure:
-    """Сравнение длинноволновых мод и теплоёмкости для нескольких M."""
-    fig, (mode_ax, heat_ax) = plt.subplots(2, 1, figsize=(7.1, 5.3), sharex=True,
-                                           layout="constrained")
+    """Сравнение масштабированной величины Q для нескольких размеров."""
+    fig, ax = plt.subplots(figsize=(7.1, 2.85), layout="constrained")
     dimensions = results.parameters.dimensions
     if dimensions == 2:
         benchmark = ISING_TEMPERATURE
@@ -119,26 +120,19 @@ def transition_figure(results: ExperimentResults) -> Figure:
         exponent = f"{density_scale_exponent(dimensions):.3f}".replace(".", "{,}")
     for index, side in enumerate(results.parameters.sizes):
         points = results.curve(side)
-        options = dict(color=PALETTE[index % len(PALETTE)], marker="o",
-                       markersize=3.0, linewidth=1.35, capsize=2)
         temperatures = [point.temperature for point in points]
         modes = [point.scaled_mode for point in points]
-        heats = [point.heat_capacity for point in points]
-        mode_ax.errorbar(temperatures, [item.mean for item in modes],
-                         yerr=[item.stderr for item in modes], label=f"$M={side}$",
-                         **options)
-        heat_ax.errorbar(temperatures, [item.mean for item in heats],
-                         yerr=[item.stderr for item in heats], **options)
-    for ax in (mode_ax, heat_ax):
-        ax.axvline(benchmark, color="#546470", linestyle="--", linewidth=1,
-                   label=benchmark_label)
-        ax.grid(alpha=0.25)
-        ax.yaxis.set_major_formatter(NUMBER)
-    mode_ax.set_ylabel(rf"$M^{{{exponent}}}\langle Q \rangle$")
-    heat_ax.set_ylabel(rf"$c = \mathrm{{Var}}(E)/(M^{dimensions} T^2)$")
-    heat_ax.set_xlabel("Температура $T$")
-    heat_ax.xaxis.set_major_formatter(NUMBER)
-    mode_ax.legend(loc="upper right", ncol=2, fontsize=8.5, framealpha=0.95)
+        ax.errorbar(temperatures, [item.mean for item in modes],
+                    yerr=[item.stderr for item in modes], label=f"$M={side}$",
+                    color=PALETTE[index % len(PALETTE)], marker="o",
+                    markersize=3.0, linewidth=1.35, capsize=2)
+    ax.axvline(benchmark, color="#546470", linestyle="--", linewidth=1,
+               label=benchmark_label)
+    ax.grid(alpha=0.25)
+    ax.set(ylabel=rf"$M^{{{exponent}}}\langle Q \rangle$", xlabel="Температура $T$")
+    ax.xaxis.set_major_formatter(NUMBER)
+    ax.yaxis.set_major_formatter(NUMBER)
+    ax.legend(loc="upper right", ncol=2, fontsize=8.5, framealpha=0.95)
     return fig
 
 
@@ -224,6 +218,40 @@ def create_figures(results: ExperimentResults) -> dict[str, Figure]:
     return figures
 
 
+def play_live(fig: Figure, interval: int, step: Callable[[], None],
+              set_title: Callable[[bool], None]) -> None:
+    """Запустить таймер анимации и подключить паузу по пробелу."""
+    if type(fig.canvas) is FigureCanvasAgg or plt.get_backend().lower() in {
+        "pdf", "svg", "ps", "pgf", "template", "cairo",
+    }:
+        plt.close(fig)
+        raise RuntimeError("Для анимации нужен графический бэкенд, например TkAgg")
+    paused = False
+
+    def update(_: int) -> None:
+        if not paused:
+            step()
+            set_title(paused)
+
+    set_title(paused)
+    animation = FuncAnimation(fig, update, init_func=lambda: None,
+                              interval=interval, cache_frame_data=False)
+
+    def toggle(event: KeyEvent) -> None:
+        nonlocal paused
+        if event.key == " ":
+            if paused:
+                animation.resume()
+            else:
+                animation.pause()
+            paused = not paused
+            set_title(paused)
+            fig.canvas.draw_idle()
+
+    fig.canvas.mpl_connect("key_press_event", toggle)
+    plt.show()
+
+
 def show_live(dimensions: int = 2) -> None:
     """Обновлять конфигурации по мере вычисления одной и той же модели."""
     cube = dimensions == 3
@@ -241,21 +269,14 @@ def show_live(dimensions: int = 2) -> None:
     subplot_options = {"projection": "3d"} if cube else {}
     fig, axes = plt.subplots(rows, columns, figsize=size, squeeze=False,
                              layout="constrained", subplot_kw=subplot_options)
-    if type(fig.canvas) is FigureCanvasAgg or plt.get_backend().lower() in {
-        "pdf", "svg", "ps", "pgf", "template", "cairo",
-    }:
-        plt.close(fig)
-        raise RuntimeError("Для анимации нужен графический бэкенд, например TkAgg")
-
     panels = axes.flat[:panel_count]
     for unused in axes.flat[panel_count:]:
         unused.remove()
     title = fig.suptitle("", fontsize=13)
     gases = [LatticeGas(lattice, temperature, DEFAULT_SCAN.seed + index)
              for index, temperature in enumerate(temperatures)]
-    paused = False
 
-    def update_title() -> None:
+    def update_title(paused: bool) -> None:
         sweeps = gases[0].attempts // lattice.sites
         hint = "пробел продолжает расчёт" if paused else "пробел ставит на паузу"
         model = "Конденсация газа, 3D" if cube else "Конденсация газа"
@@ -285,9 +306,8 @@ def show_live(dimensions: int = 2) -> None:
             ax.set_xticks([])
             ax.set_yticks([])
         ax.set_title(temperature_text(gas.temperature))
-    update_title()
 
-    def update(_: int) -> None:
+    def step() -> None:
         for gas, picture, status in zip(gases, images, statuses, strict=True):
             gas.advance(sweeps_per_frame)
             snapshot = gas.snapshot()
@@ -296,21 +316,4 @@ def show_live(dimensions: int = 2) -> None:
             else:
                 picture.set_data(snapshot)
             status.set_text(energy_label(gas))
-        update_title()
-
-    animation = FuncAnimation(fig, update, init_func=lambda: None,
-                              interval=interval, cache_frame_data=False)
-
-    def toggle(event: KeyEvent) -> None:
-        nonlocal paused
-        if event.key == " ":
-            if paused:
-                animation.resume()
-            else:
-                animation.pause()
-            paused = not paused
-            update_title()
-            fig.canvas.draw_idle()
-
-    fig.canvas.mpl_connect("key_press_event", toggle)
-    plt.show()
+    play_live(fig, interval, step, update_title)

@@ -131,6 +131,74 @@ CHECK_TEMPERATURES = (0.30, 0.55, 1.20)
 CHECK_SAMPLING = SamplingParameters(burn_in=600, production=12000, sample_every=5)
 CHECK_RUNS = 6  # Число случайных запусков на одну температуру.
 
+
+@dataclass(frozen=True)
+class ChemicalScan:
+    """Карта плотности и температурный скан на линии сосуществования."""
+
+    dimensions: int
+    map_side: int  # Чётная сторона для шахматного обновления.
+    potentials: tuple[float, ...]  # Включает -2 в 2D или -3 в 3D.
+    map_temperatures: tuple[float, ...]
+    map_sampling: SamplingParameters
+    critical_sizes: tuple[int, ...]  # Стороны решёток для пересечения кривых.
+    critical_temperatures: tuple[float, ...]
+    critical_sampling: SamplingParameters
+    histogram_temperatures: tuple[float, float]  # Ниже и выше перехода.
+
+    @property
+    def coexistence_potential(self) -> float:
+        return -float(self.dimensions)
+
+
+CHEMICAL_SCAN = ChemicalScan(
+    dimensions=2,
+    map_side=16,
+    potentials=(-2.4, -2.3, -2.2, -2.12, -2.08, -2.05, -2.025, -2.01, -2.0,
+                -1.99, -1.975, -1.95, -1.92, -1.88, -1.8, -1.7, -1.6),
+    map_temperatures=(0.32, 0.36, 0.40, 0.44, 0.48, 0.50, 0.52, 0.54, 0.56,
+                      0.58, 0.60, 0.64, 0.70, 0.80, 0.95),
+    map_sampling=SamplingParameters(burn_in=1000, production=2000, sample_every=5),
+    critical_sizes=(8, 16, 24),
+    critical_temperatures=(0.54, 0.55, 0.555, 0.56, 0.565, 0.57,
+                           0.575, 0.58, 0.59, 0.60),
+    critical_sampling=SamplingParameters(
+        burn_in=3000, production=28000, sample_every=10,
+    ),
+    histogram_temperatures=(0.44, 0.70),
+)
+
+CHEMICAL_SCAN_3D = ChemicalScan(
+    dimensions=3,
+    map_side=10,
+    potentials=(-3.40, -3.30, -3.20, -3.12, -3.06, -3.03, -3.015, -3.0,
+                -2.985, -2.97, -2.94, -2.88, -2.80, -2.70, -2.60),
+    map_temperatures=(0.72, 0.85, 0.95, 1.00, 1.05, 1.09, 1.12, 1.14, 1.17,
+                      1.21, 1.26, 1.35, 1.50),
+    map_sampling=SamplingParameters(burn_in=800, production=1800, sample_every=5),
+    critical_sizes=(6, 10, 14),
+    critical_temperatures=(1.08, 1.10, 1.11, 1.12, 1.125, 1.13, 1.135,
+                           1.14, 1.15, 1.17),
+    critical_sampling=SamplingParameters(
+        burn_in=2500, production=22000, sample_every=10,
+    ),
+    histogram_temperatures=(0.95, 1.35),
+)
+
+# Анимация с переменным числом частиц: строки по T, панели по mu.
+CHEMICAL_LIVE_SIDE = 128  # Сторона квадратной решётки, чётная.
+CHEMICAL_LIVE_TEMPERATURES = (0.44, 0.70)
+CHEMICAL_LIVE_POTENTIALS = (-2.02, -2.0, -1.98)
+CHEMICAL_LIVE_SWEEPS_PER_FRAME = 4
+CHEMICAL_LIVE_INTERVAL_MS = 60
+
+# Каждый столбец сравнивает один потенциал по разные стороны перехода.
+CHEMICAL_LIVE_SIDE_3D = 12  # Чётная сторона куба.
+CHEMICAL_LIVE_TEMPERATURES_3D = (0.95, 1.35)
+CHEMICAL_LIVE_POTENTIALS_3D = (-3.10, -3.0, -2.90)
+CHEMICAL_LIVE_SWEEPS_PER_FRAME_3D = 3
+CHEMICAL_LIVE_INTERVAL_MS_3D = 100
+
 # Анимация квадратной решётки.
 LIVE_LATTICE = LatticeParameters(side=64, particles=64 * 16)  # Размер и число частиц.
 # Каждая температура отображается на отдельной панели.
